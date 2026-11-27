@@ -1,5 +1,7 @@
 """Platform-aware path and process helpers."""
+import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -20,6 +22,51 @@ def host_platform() -> str:
     if sys.platform == "darwin":
         return "mac"
     return "win"
+
+
+def launcher_engine_dirs(host: str | None = None) -> list[Path]:
+    """Where the Epic Games Launcher installs engines on this host (UE_<ver> folders)."""
+    host = host or host_platform()
+    if host == "mac":
+        return [Path("/Users/Shared/Epic Games")]
+    if host == "win":
+        return [Path("C:/Program Files/Epic Games")]
+    return []
+
+
+def _engine_version_key(p: Path):
+    return tuple(int(n) for n in re.findall(r"\d+", p.name)) or (0,)
+
+
+def find_engines(host: str | None = None, roots: list[Path] | None = None) -> list[Path]:
+    """Launcher-installed engines (…/Epic Games/UE_*), newest first."""
+    roots = launcher_engine_dirs(host) if roots is None else roots
+    found = [p for r in roots if r.is_dir() for p in r.glob("UE_*") if p.is_dir()]
+    return sorted(found, key=_engine_version_key, reverse=True)
+
+
+def engine_association(uproject: Path | None) -> str | None:
+    """The .uproject's EngineAssociation when it names a Launcher version ("5.7").
+
+    None for a source build (a GUID or a path), an empty association, or a file that
+    can't be read — in those cases the caller falls back to a configured ue_root.
+    """
+    if uproject is None:
+        return None
+    try:
+        data = json.loads(Path(uproject).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    assoc = str(data.get("EngineAssociation", "") or "").strip()
+    return assoc if re.fullmatch(r"\d+\.\d+", assoc) else None
+
+
+def engine_for_association(assoc: str, engines) -> Path | None:
+    """The installed engine folder named UE_<assoc>, or None when not installed."""
+    for e in engines:
+        if Path(e).name == f"UE_{assoc}":
+            return Path(e)
+    return None
 
 
 def runuat_path(ue_root: Path) -> Path:
@@ -87,10 +134,21 @@ def buildpatchtool_for_sdk(sdk: Path | None) -> str:
     return "BuildPatchTool"
 
 
-def run(args, dry_run: bool = False) -> None:
-    """Run an external command, streaming its output. Raises on non-zero exit."""
-    printable = subprocess.list2cmdline([str(a) for a in args])
+def run(args, dry_run: bool = False, secrets=()) -> None:
+    """Run an external command, streaming its output. Raises on non-zero exit.
+
+    `secrets` are argument values (passwords) that must never appear in output: they
+    are shown as **** in the echoed "$ ..." line, and a failure is reported with the
+    same masked line instead of CalledProcessError's traceback (which prints the
+    full argv, secrets included).
+    """
+    strs = [str(a) for a in args]
+    hidden = {str(s) for s in secrets if s}
+    printable = subprocess.list2cmdline(["****" if s in hidden else s for s in strs])
     print(f"$ {printable}")
     if dry_run:
         return
-    subprocess.run([str(a) for a in args], check=True)
+    try:
+        subprocess.run(strs, check=True)
+    except subprocess.CalledProcessError as e:
+        raise SystemExit(f"Command failed with exit status {e.returncode}:\n  $ {printable}") from None

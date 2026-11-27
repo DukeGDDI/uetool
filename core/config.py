@@ -2,8 +2,14 @@
 
 Three layers, so nothing secret or machine-specific is committed:
   1. <project>/uetool.toml         (committed, non-secret: Steam app + depot ids)
-  2. <project>/uetool.local.toml   (untracked, per-machine: ue_root, steam user, apple ids)
+  2. <project>/uetool.local.toml   (untracked, per-machine: steam user, apple ids, ue_root fallback)
   3. environment variables         (override both; for CI)
+
+The engine comes from the project itself: the .uproject's EngineAssociation ("5.7")
+selects the Launcher install UE_5.7 under the host's Epic Games folder, so every
+branch/checkout builds with the engine it was authored for. [engine] ue_root in the
+local toml is only a fallback (source-built engine, GUID association, or the declared
+version not being installed); UETOOL_UE_ROOT overrides everything. See resolve_engine().
 
 Steam apps live in per-app tables, any subset of which may be present:
   [steam.main]      the store app
@@ -39,7 +45,8 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from .paths import buildpatchtool_for_sdk, steamcmd_for_sdk
+from .paths import (buildpatchtool_for_sdk, engine_association, engine_for_association,
+                    find_engines, launcher_engine_dirs, steamcmd_for_sdk)
 
 # The Steam apps a project may declare, in display order. Each is a [steam.<name>] table.
 STEAM_APPS = ("main", "demo", "playtest")
@@ -119,6 +126,7 @@ class Config:
     version_file: Path             # <project>/.version (generated)
     work_dir: Path                 # <project>/.uetool (generated working files)
     ue_root: Path | None
+    engine: "EngineChoice"        # how ue_root was chosen (source, notices)
     stage_dir: Path                # UE's -stage output root (Saved/StagedBuilds)
     build_config: str
     steam_apps: dict[str, SteamApp]  # only the configured apps, keyed by name
@@ -139,6 +147,59 @@ def _load_toml(path: Path) -> dict:
         with path.open("rb") as fh:
             return tomllib.load(fh)
     return {}
+
+
+@dataclass
+class EngineChoice:
+    """Outcome of resolve_engine(): the engine root plus where it came from."""
+    root: Path | None
+    source: str                    # e.g. 'D6scend.uproject EngineAssociation 5.7'
+    declared: str | None           # the .uproject's Launcher version, when it names one
+    pinned: Path | None            # [engine] ue_root from the toml, if any
+    notice: str | None = None      # one line worth showing (pin ignored / version missing)
+
+
+def resolve_engine(uproject: Path | None, pinned: str | None, env_root: str | None,
+                   engines: list[Path] | None = None, host: str | None = None) -> EngineChoice:
+    """Pick the engine root. Precedence: UETOOL_UE_ROOT > the .uproject's
+    EngineAssociation (when that Launcher version is installed) > [engine] ue_root.
+
+    The .uproject wins over the toml pin on purpose: an installed (Launcher) engine of
+    another version refuses to build the project's Editor target, and the local toml
+    cannot follow branch switches, while EngineAssociation does.
+    """
+    declared = engine_association(uproject)
+    pinned_path = Path(pinned).expanduser() if pinned else None
+    name = uproject.name if uproject is not None else "the .uproject"
+
+    if env_root:
+        return EngineChoice(Path(env_root).expanduser(), "UETOOL_UE_ROOT", declared, pinned_path)
+
+    if declared:
+        engines = find_engines(host) if engines is None else engines
+        match = engine_for_association(declared, engines)
+        if match is not None:
+            notice = None
+            if pinned_path is not None and pinned_path.resolve() != match.resolve():
+                notice = (f"[engine] ue_root = {pinned_path} ignored: {name} declares "
+                          f"EngineAssociation {declared}, using {match}")
+            return EngineChoice(match, f"{name} EngineAssociation {declared}", declared,
+                                pinned_path, notice)
+        dirs = ", ".join(str(d) for d in launcher_engine_dirs(host)) or "the Epic Games folder"
+        missing = (f"{name} declares EngineAssociation {declared} but UE_{declared} is not "
+                   f"installed under {dirs}.")
+        if pinned_path is not None:
+            return EngineChoice(pinned_path, "[engine] ue_root (fallback)", declared, pinned_path,
+                                f"{missing} Falling back to [engine] ue_root = {pinned_path}.")
+        return EngineChoice(None, "", declared, None,
+                            f"{missing} Install it with the Epic Games Launcher, or set "
+                            "[engine] ue_root in uetool.local.toml as a fallback.")
+
+    if pinned_path is not None:
+        return EngineChoice(pinned_path, "[engine] ue_root", None, pinned_path)
+    return EngineChoice(None, "", None, None,
+                        f"{name} does not name a Launcher engine version, so set [engine] "
+                        "ue_root in uetool.local.toml or the UETOOL_UE_ROOT environment variable.")
 
 
 def _find_uproject(root: Path, name_override: str | None) -> Path:
@@ -288,8 +349,8 @@ def load(project_root: Path) -> Config:
     stage_rel = get("project", "stage_dir", "Saved/StagedBuilds")
     build_config = get("project", "build_config", "Shipping")
 
-    ue_root_str = os.environ.get("UETOOL_UE_ROOT") or get("engine", "ue_root")
-    ue_root = Path(ue_root_str).expanduser() if ue_root_str else None
+    engine = resolve_engine(uproject, get("engine", "ue_root"), os.environ.get("UETOOL_UE_ROOT"))
+    ue_root = engine.root
 
     steam_user = os.environ.get("UETOOL_STEAM_USER") or get("steam", "user", "")
     steam_password = os.environ.get("UETOOL_STEAM_PASSWORD")  # never from a file
@@ -323,6 +384,7 @@ def load(project_root: Path) -> Config:
         version_file=root / ".version",
         work_dir=root / ".uetool",
         ue_root=ue_root,
+        engine=engine,
         stage_dir=(root / stage_rel),
         build_config=build_config,
         steam_apps=_load_steam_apps(base, local),

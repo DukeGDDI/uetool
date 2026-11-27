@@ -69,12 +69,34 @@ def test_ue_root_states(project, tmp_path):
     assert run(project, engines=[eng])["ue_root"].status == d.FIX
 
 
-def test_find_engines_sorted(tmp_path, monkeypatch):
+def test_find_engines_sorted(tmp_path):
     root = tmp_path / "Epic Games"
     for n in ("UE_5.4", "UE_5.10", "UE_5.7"):
         (root / n).mkdir(parents=True)
-    monkeypatch.setattr(d, "Path", lambda *a: root if a == ("/Users/Shared/Epic Games",) else Path(*a))
-    assert [p.name for p in d.find_engines("mac")] == ["UE_5.10", "UE_5.7", "UE_5.4"]
+    assert [p.name for p in d.find_engines("mac", roots=[root])] == ["UE_5.10", "UE_5.7", "UE_5.4"]
+
+
+def test_engine_follows_uproject_association(project, tmp_path):
+    eng57 = make_engine(tmp_path / "Epic/UE_5.7")
+    eng58 = make_engine(tmp_path / "Epic/UE_5.8")
+    (project / "Fake.uproject").write_text('{"EngineAssociation": "5.7"}')
+    r = run(project, engines=[eng58, eng57])["ue_root"]
+    assert r.status == d.PASS and "UE_5.7" in r.detail and "EngineAssociation 5.7" in r.detail
+    # a stale toml pin of another version is ignored, and the check says so
+    (project / LOCAL).write_text(f'[engine]\nue_root = "{eng58}"\n')
+    r = run(project, engines=[eng58, eng57])["ue_root"]
+    assert r.status == d.PASS and str(eng57) in r.detail and "ignored" in r.detail
+    # declared version not installed, no fallback: FAIL that names the missing engine
+    (project / LOCAL).write_text("")
+    r = run(project, engines=[eng58])["ue_root"]
+    assert r.status == d.FAIL and "UE_5.7 is not installed" in r.detail
+    # ... with a fallback pin it passes on the pin and says why
+    (project / LOCAL).write_text(f'[engine]\nue_root = "{eng58}"\n')
+    r = run(project, engines=[eng58])["ue_root"]
+    assert r.status == d.PASS and str(eng58) in r.detail and "Falling back" in r.detail
+    # the env override beats everything
+    r = run(project, environ={"UETOOL_UE_ROOT": str(eng58)}, engines=[eng58, eng57])["ue_root"]
+    assert r.status == d.PASS and "UETOOL_UE_ROOT" in r.detail
 
 
 def test_steamcmd(project, tmp_path, monkeypatch):

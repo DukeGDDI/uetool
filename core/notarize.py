@@ -69,7 +69,7 @@ def notarize(cfg: Config, dry_run: bool) -> None:
     ]
     if cfg.apple_password:
         submit += ["--password", cfg.apple_password]
-    run(submit, dry_run)
+    run(submit, dry_run, secrets=[cfg.apple_password])
 
     # 4. Staple the ticket into the .app so it validates offline.
     run(["xcrun", "stapler", "staple", str(app)], dry_run)

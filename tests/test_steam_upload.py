@@ -21,7 +21,7 @@ depot_win_id = "4852731"
     monkeypatch.setenv("UETOOL_STEAMCMD", "/sdk/steamcmd.sh")
     monkeypatch.delenv("UETOOL_STEAM_PASSWORD", raising=False)
     calls = []
-    monkeypatch.setattr(steam, "run", lambda cmd, dry_run=False: calls.append([str(a) for a in cmd]))
+    monkeypatch.setattr(steam, "run", lambda cmd, dry_run=False, secrets=(): calls.append([str(a) for a in cmd]))
     return project, calls
 
 

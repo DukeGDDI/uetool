@@ -12,7 +12,9 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from core.paths import buildpatchtool_for_sdk, host_platform, runuat_path, steamcmd_for_sdk
+from core.config import resolve_engine
+from core.paths import (buildpatchtool_for_sdk, find_engines, host_platform,  # noqa: F401 (find_engines re-exported)
+                        runuat_path, steamcmd_for_sdk)
 
 from . import keychain, projectstate
 from .configstore import (APPSTORE_KEYS, APPSTORE_REQUIRED, EPIC_IDS, EPIC_KEYS,
@@ -35,19 +37,6 @@ class CheckResult:
     status: str
     detail: str
     action: Action | None = None
-
-
-def _ver_key(p: Path):
-    return tuple(int(n) for n in re.findall(r"\d+", p.name)) or (0,)
-
-
-def find_engines(host: str | None = None) -> list[Path]:
-    """Launcher-installed engines (…/Epic Games/UE_*), newest first."""
-    host = host or host_platform()
-    roots = ([Path("/Users/Shared/Epic Games")] if host == "mac"
-             else [Path("C:/Program Files/Epic Games")] if host == "win" else [])
-    found = [p for r in roots if r.is_dir() for p in r.glob("UE_*") if p.is_dir()]
-    return sorted(found, key=_ver_key, reverse=True)
 
 
 def steam_config_vdf(host: str, home: Path, steamcmd: Path | None) -> Path | None:
@@ -127,11 +116,18 @@ def run_checks(project: Path | str, cfg: ProjectConfig, steam_sdk: str = "", *,
             f"{len(ups)} found ({', '.join(u.name for u in ups)}). Pin one with "
             "[project] name in uetool.toml, or pick a different folder.")
 
-    # 3. Unreal Engine root
-    ue = environ.get("UETOOL_UE_ROOT") or cfg.get("ue_root")
-    runuat = runuat_path(Path(ue).expanduser()) if ue else None
+    # 3. Unreal Engine: the .uproject's EngineAssociation picks the installed Launcher
+    # engine; the toml ue_root is a fallback (same resolver as the CLI).
+    choice = resolve_engine(ups[0] if len(ups) == 1 else None, cfg.get("ue_root"),
+                            environ.get("UETOOL_UE_ROOT"), engines, host)
+    ue = choice.root
+    runuat = runuat_path(ue) if ue else None
     if runuat and runuat.is_file():
-        add("ue_root", "Unreal Engine root", PASS, f"{ue} (RunUAT found)")
+        detail = f"{ue} — {choice.source}; RunUAT found"
+        add("ue_root", "Unreal Engine root", PASS, detail if not choice.notice else f"{detail}. {choice.notice}")
+    elif choice.declared and choice.pinned is None:
+        add("ue_root", "Unreal Engine root", FAIL, f"{choice.notice} (Config tab → Unreal Engine root).",
+            Action("open_config", "Open Config"))
     else:
         why = f"{ue} has no RunUAT." if ue else "Not set."
         if engines:

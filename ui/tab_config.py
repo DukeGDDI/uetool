@@ -128,7 +128,10 @@ class ConfigTab(QWidget):
 
         local = QGroupBox(f"{LOCAL} (this machine only)")
         f2 = QFormLayout(local)
-        self._add(f2, "ue_root", "Unreal Engine root", browse=True)
+        self._add(f2, "ue_root", "Unreal Engine root (fallback)", browse=True)
+        f2.addRow(muted("Usually empty: uetool builds with the engine the .uproject's EngineAssociation "
+                        "names (5.7 → …/Epic Games/UE_5.7), so each branch uses its own engine. Set "
+                        "this only for a source-built engine or when that version isn't installed."))
         self._add(f2, "steam_user", "Steam build account")
         self.steam_pw = SecretRow("steam", ctx, lambda: self.value("steam_user"))
         f2.addRow("Steam password", self.steam_pw)

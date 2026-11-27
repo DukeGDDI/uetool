@@ -89,7 +89,7 @@ def upload(cfg: Config, target: str, dry_run: bool, app: str | None = None,
         login.append(cfg.steam_password)
 
     cmd = [cfg.steamcmd, *login, "+run_app_build", str(app_vdf.resolve()), "+quit"]
-    run(cmd, dry_run)
+    run(cmd, dry_run, secrets=[cfg.steam_password])
 
     if not dry_run:
         # The upload does NOT promote the build — that's a deliberate manual step.

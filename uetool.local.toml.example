@@ -11,8 +11,12 @@
 # slashes (fine on Windows) or 'single quotes' for literal backslash paths.
 
 [engine]
+# Usually NOT needed: uetool builds with the engine your .uproject's "EngineAssociation"
+# names (e.g. "5.7" -> .../Epic Games/UE_5.7), so each branch uses its own engine.
+# ue_root is only a FALLBACK for a source-built engine (GUID association) or a version
+# that isn't installed. UETOOL_UE_ROOT=... overrides everything for a single run.
 # macOS:
-ue_root = "/Users/Shared/Epic Games/UE_5.7"
+# ue_root = "/Users/Shared/Epic Games/UE_5.7"
 # Windows:
 # ue_root = "C:/Program Files/Epic Games/UE_5.7"
 

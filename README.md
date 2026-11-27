@@ -141,9 +141,12 @@ At the **root of your UE project** (next to `YourGame.uproject`):
    - `uetool.toml` — **committed**, non-secret: build config and one `[steam.<app>]` table
      per Steam app the game has (`main`, `demo`, `playtest` — any subset), each with its
      `app_id` and depot ids.
-   - `uetool.local.toml` — **untracked**, per-machine (`ue_root`; Steam `user`; Apple ids).
-     `ue_root` is platform-specific, e.g. `"/Users/Shared/Epic Games/UE_5.7"` (macOS)
-     or `"C:/Program Files/Epic Games/UE_5.7"` (Windows — forward slashes).
+   - `uetool.local.toml` — **untracked**, per-machine (Steam `user`; Apple ids; optional
+     `ue_root`). The engine itself comes from the `.uproject`: `"EngineAssociation": "5.7"`
+     selects the Launcher install `UE_5.7` under `/Users/Shared/Epic Games` (macOS) or
+     `C:/Program Files/Epic Games` (Windows), so every branch builds with the engine it
+     was authored for. Set `ue_root` only as a fallback (a source-built engine, or a
+     version that isn't installed); `UETOOL_UE_ROOT` overrides everything for one run.
 2. Add to the project's ignore rules (`.gitignore` / `.dvignore`):
    ```
    uetool.local.toml
@@ -428,7 +431,7 @@ Three sources, lowest precedence first: `uetool.toml` < `uetool.local.toml` < en
 |-------|-------|-------|
 | **Env vars** (set once on the machine) | machine-wide | `UETOOL_PYTHON`, `UETOOL_STEAM_SDK`, secret passwords; optional overrides (`UETOOL_UE_ROOT`, `UETOOL_STEAM_USER`, `UETOOL_APPLE_*`, `UETOOL_STEAMCMD`) |
 | **`uetool.toml`** (committed, project root) | per-project | `[steam.main|demo|playtest]` app + depot ids, `build_config`, stage subdirs |
-| **`uetool.local.toml`** (untracked, project root) | per-project, per-machine | `ue_root`, Steam `user`, Apple `apple_id`/`team_id`/`signing_identity` |
+| **`uetool.local.toml`** (untracked, project root) | per-project, per-machine | Steam `user`, Apple `apple_id`/`team_id`/`signing_identity`, `ue_root` (fallback only — the `.uproject`'s `EngineAssociation` picks the engine) |
 
 Files the tool reads/writes at the **project root**:
 

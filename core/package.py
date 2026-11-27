@@ -49,11 +49,7 @@ def bootstrap(cfg: Config, dry_run: bool, force: bool = False) -> bool:
     Idempotent: returns False without building when the receipt already exists
     (unless force=True); returns True when it runs a build.
     """
-    if cfg.ue_root is None:
-        raise SystemExit(
-            "Engine path not set. Add [engine] ue_root to uetool.local.toml "
-            "or set the UETOOL_UE_ROOT environment variable."
-        )
+    _require_engine(cfg)
 
     if _editor_target_file(cfg).exists() and not force:
         return False
@@ -77,14 +73,25 @@ def bootstrap(cfg: Config, dry_run: bool, force: bool = False) -> bool:
     return True
 
 
+def _require_engine(cfg: Config) -> None:
+    """Fail with the resolver's own explanation when no engine could be chosen."""
+    if cfg.ue_root is None:
+        raise SystemExit("Engine path not set. " + (cfg.engine.notice or
+                         "Add [engine] ue_root to uetool.local.toml or set UETOOL_UE_ROOT."))
+
+
+def announce_engine(cfg: Config) -> None:
+    """One line saying which engine this run uses and why (plus any resolver notice)."""
+    _require_engine(cfg)
+    print(f"# engine: {cfg.ue_root} ({cfg.engine.source})")
+    if cfg.engine.notice:
+        print(f"# note: {cfg.engine.notice}")
+
+
 def package(cfg: Config, target: str, build_config: str, dry_run: bool,
             bootstrap_if_needed: bool = True, clean: bool = False,
             custom_config: str | None = None) -> None:
-    if cfg.ue_root is None:
-        raise SystemExit(
-            "Engine path not set. Add [engine] ue_root to uetool.local.toml "
-            "or set the UETOOL_UE_ROOT environment variable."
-        )
+    announce_engine(cfg)
 
     # --clean: wipe stale build/cook/stage artifacts so nothing old (e.g. a build
     # from before a plugin was enabled) survives into the archive/upload.

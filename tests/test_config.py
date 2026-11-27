@@ -106,3 +106,36 @@ def test_appstore_team_falls_back_to_apple(project):
     write_toml(project, '[appstore]\nbundle_id = "com.x"\napp_identity = "A"\n')
     (project / "uetool.local.toml").write_text('[apple]\nteam_id = "APPLETEAM"\n')
     assert config.load(project).appstore.team_id == "APPLETEAM"
+
+
+def test_engine_resolution_order(project, tmp_path, monkeypatch):
+    eng57, eng58 = tmp_path / "Epic/UE_5.7", tmp_path / "Epic/UE_5.8"
+    for e in (eng57, eng58):
+        e.mkdir(parents=True)
+    monkeypatch.setattr(config, "find_engines", lambda host=None: [eng58, eng57])
+    monkeypatch.delenv("UETOOL_UE_ROOT", raising=False)
+    up = project / "Fake.uproject"
+    # no association, no pin: nothing chosen, and the notice says where to set it
+    cfg = config.load(project)
+    assert cfg.ue_root is None and "ue_root" in cfg.engine.notice
+    # EngineAssociation picks the installed engine of that version
+    up.write_text('{"EngineAssociation": "5.7"}')
+    cfg = config.load(project)
+    assert cfg.ue_root == eng57 and cfg.engine.source == "Fake.uproject EngineAssociation 5.7"
+    assert cfg.engine.notice is None
+    # a toml pin of another version is ignored, with a notice
+    (project / "uetool.local.toml").write_text(f'[engine]\nue_root = "{eng58}"\n')
+    cfg = config.load(project)
+    assert cfg.ue_root == eng57 and "ignored" in cfg.engine.notice
+    # declared version not installed: fall back to the pin, with a notice
+    up.write_text('{"EngineAssociation": "5.9"}')
+    cfg = config.load(project)
+    assert cfg.ue_root == eng58 and "UE_5.9 is not installed" in cfg.engine.notice
+    # a GUID association (source build) uses the pin quietly
+    up.write_text('{"EngineAssociation": "{1234-ABCD}"}')
+    cfg = config.load(project)
+    assert cfg.ue_root == eng58 and cfg.engine.notice is None
+    # the env override wins over both
+    monkeypatch.setenv("UETOOL_UE_ROOT", str(eng57))
+    cfg = config.load(project)
+    assert cfg.ue_root == eng57 and cfg.engine.source == "UETOOL_UE_ROOT"
